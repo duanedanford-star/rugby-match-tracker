@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rugby match-day tracker</title>
+<meta name="claude:search" content="A mobile-first rugby union match-day analytics tracker for the sideline. Choose which sections to record, then log scores, 22m entries, four colour-coded territory zones, set piece, penalties, breakdown, defence and kicking with big tap buttons, then show a halftime snapshot with auto-generated alerts and a post-match half-by-half report with a copyable team summary. Dark scoreboard bar with emerald, amber and red accents; works like a sports stats app or match analysis notebook.">
+<meta name="theme-color" content="#020617">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.15"></script>
+<script>
+tailwind.config={darkMode:'class',theme:{extend:{fontFamily:{sans:['Barlow','system-ui','sans-serif'],display:['"Barlow Condensed"','Barlow','system-ui','sans-serif']}}}};
+</script>
+<style>
+:root{color-scheme:light}
+html.dark{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+button,a,label,input,textarea{touch-action:manipulation}
+.tnum{font-variant-numeric:tabular-nums}
+.pop{background:rgba(255,255,255,.75);animation:pop .4s ease-out forwards;pointer-events:none}
+@keyframes pop{from{opacity:1}to{opacity:0}}
+.toast-in{animation:tin .18s ease-out}
+@keyframes tin{from{transform:translateY(12px);opacity:0}to{transform:none;opacity:1}}
+.ball{display:inline-block;width:22px;height:14px;border-radius:50%;background:#fff;border:2px solid #020617;box-shadow:inset 0 0 0 2px #fff,inset 0 0 0 3px #92400e}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){.pop,.toast-in{animation:none;opacity:0}.toast-in{opacity:1}*{transition:none!important}}
+@media print{nav,.noprint{display:none!important}}
+</style>
+</head>
+<body class="bg-slate-100 text-slate-950 dark:bg-slate-950 dark:text-slate-50 font-sans">
+<div id="root">
+  <div style="min-height:100vh;display:grid;place-items:center;font:600 18px Barlow,system-ui,sans-serif;background:#020617;color:#e2e8f0;text-align:center;padding:24px">
+    <div><div style="font:800 34px 'Barlow Condensed',sans-serif;color:#34d399">Rugby match-day tracker</div><div id="boot">Loading the sideline tracker…</div></div>
+  </div>
+</div>
+<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script>window.react=window.React;</script>
+<script src="https://unpkg.com/lucide-react@0.460.0/dist/umd/lucide-react.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7.26.4/babel.min.js"></script>
+<script>setTimeout(function(){var b=document.getElementById('boot');if(b)b.textContent='Still loading… check your connection, then refresh. Your saved match data is kept on this device.'},9000)</script>
+<script type="text/babel" data-presets="react">
+const {useState,useEffect,useMemo,useRef,useCallback} = React;
+const LR = window.LucideReact || {};
+const Ic = ({n, className='w-5 h-5', ...p}) => { const C = LR[n]; return C ? <C className={className} aria-hidden="true" {...p}/> : null; };
+
+/* ---------- constants ---------- */
+const KEY='rugby-matchday-v1', UIKEY='rugby-matchday-ui';
+const HALF_MS=40*60000;
+const PTS={try:5,con:2,pg:3,dg:3};
+const ZONES=[
+  {k:'own',l:'Red zone',sh:'Red',r:'Try line–22',c:'bg-red-600 text-white',d:'bg-red-600'},
+  {k:'o50',l:'Orange zone',sh:'Orange',r:'22–halfway',c:'bg-orange-500 text-slate-950',d:'bg-orange-500'},
+  {k:'a50',l:'Yellow zone',sh:'Yellow',r:'Halfway–22',c:'bg-yellow-300 text-slate-950',d:'bg-yellow-300'},
+  {k:'opp',l:'Green zone',sh:'Green',r:'22–try line',c:'bg-green-600 text-white',d:'bg-green-600'}];
+const ZK=ZONES.map(z=>z.k);
+const PEN={bd:'Breakdown / ruck',off:'Offside',sp:'Set piece',fp:'Foul play'};
+const MT={ruck:'Around ruck',mid:'10/12 channel',wide:'Wide'};
+const LABEL={
+  score:{try:'Try',con:'Conversion',pg:'Penalty goal',dg:'Drop goal'},
+  e22:{entry:'22m entry'},
+  lo:{won:'Lineout won',lost:'Lineout lost'},
+  sc:{won:'Scrum won',lost:'Scrum lost'},
+  pen:{bd:'Penalty – breakdown',off:'Penalty – offside',sp:'Penalty – set piece',fp:'Penalty – foul play'},
+  ruck:{q:'Quick ball (<3s)',s:'Slow ball (>3s)'},
+  gl:{won:'Gainline won',lost:'Gainline lost'},
+  to:{won:'Turnover won',lost:'Turnover conceded'},
+  mt:{ruck:'Missed tackle – around ruck',mid:'Missed tackle – 10/12',wide:'Missed tackle – wide'},
+  lb:{made:'Line break made',conc:'Line break conceded'},
+  ex:{clean:'Clean 22m exit',fail:'Failed 22m exit'},
+  ct:{reg:'Contestable regained',lost:'Contestable lost'}
+};
+const SECTIONS=[
+  {k:'score',l:'Scoreboard & 22m entries',i:'Trophy',d:'Tries, conversions, penalty and drop goals; 22m entries and conversion %'},
+  {k:'terr',l:'Territory & possession',i:'Crosshair',d:'Red, orange, yellow and green zones; who has the ball'},
+  {k:'set',l:'Set piece · own ball',i:'Repeat',d:'Lineout and scrum won / lost'},
+  {k:'disc',l:'Discipline · penalties conceded',i:'Flag',d:'Breakdown, offside, set piece, foul play — both teams'},
+  {k:'brk',l:'Breakdown & contact',i:'Zap',d:'Ruck speed, gainline, turnovers'},
+  {k:'def',l:'Defence & line breaks',i:'Shield',d:'Missed tackles by channel, line breaks made / conceded'},
+  {k:'kick',l:'22m exits & kicking',i:'Footprints',d:'Exits clean / failed, contestables regained / lost'}];
+const ALL_SEC=SECTIONS.map(x=>x.k);
+const has=(s,k)=>s.sections.includes(k);
+const OPP_TAGS={
+  def:{l:'Defensive tendency',tags:['Hard rush midfield','Early drift','Weak short-side','Slow line speed','Over-commit at ruck','Narrow on the edges']},
+  att:{l:'Attacking shape',tags:['Plays off 9','Heavy forward pods','Favours openside','Kicks early to exit','Wide-wide shape','Maul from lineout']},
+  back:{l:'Backfield coverage',tags:['Leaves blindside wing open','Slow 15 pendulum','Wingers push up early','Weak under the high ball','Space behind the kick-chase']}
+};
+
+/* ---------- helpers ---------- */
+const localDate=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
+const fmtDate=s=>{if(!s)return '';const [y,m,d]=s.split('-').map(Number);if(!y)return s;return new Date(y,m-1,d).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short',year:'numeric'})};
+const pct=(a,b)=>b>0?Math.round(100*a/b):null;
+const P=v=>v==null?'–':v+'%';
+const mmss=ms=>{const t=Math.max(0,Math.floor(ms/1000));return `${String(Math.floor(t/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}`};
+const zeroTerr=()=>({own:{us:0,opp:0},o50:{us:0,opp:0},a50:{us:0,opp:0},opp:{us:0,opp:0}});
+const blank=()=>({v:1,sections:[...ALL_SEC],meta:{us:'Us',opp:'Opposition',date:localDate(),venue:'',comp:''},half:1,
+  clocks:{1:{base:0,start:null},2:{base:0,start:null}},acc:null,zone:'a50',poss:'us',
+  terr:{1:zeroTerr(),2:zeroTerr()},events:[],seq:0,
+  ht:{adj:['','',''],weak:['','']},
+  opp:{tags:{def:[],att:[],back:[]},notes:{def:'',att:'',back:'',general:''}}});
+const elapsed=(c,now)=>c.base+(c.start?now-c.start:0);
+const matchMs=(s,now)=>(s.half===2?HALF_MS:0)+elapsed(s.clocks[s.half],now);
+const vibrate=()=>{try{navigator.vibrate&&navigator.vibrate(12)}catch(e){}};
+
+function normalise(x){
+  const b=blank(); if(!x||typeof x!=='object'||!Array.isArray(x.events)) throw new Error('Not a match file');
+  const t=h=>{const z=zeroTerr(),src=x.terr?.[h]||{};for(const k of ZK)for(const m of ['us','opp'])z[k][m]=Number(src[k]?.[m])||0;
+    if(src.mid)for(const m of ['us','opp']){const v=Number(src.mid[m])||0;z.o50[m]+=v/2;z.a50[m]+=v/2}return z}; // older 3-zone saves: split the middle third
+  return {...b,...x,meta:{...b.meta,...(x.meta||{})},clocks:{1:{...b.clocks[1],...(x.clocks?.[1]||{})},2:{...b.clocks[2],...(x.clocks?.[2]||{})}},
+    terr:{1:t(1),2:t(2)},ht:{adj:[0,1,2].map(i=>String(x.ht?.adj?.[i]??'')),weak:[0,1].map(i=>String(x.ht?.weak?.[i]??''))},
+    opp:{tags:{def:[...(x.opp?.tags?.def||[])],att:[...(x.opp?.tags?.att||[])],back:[...(x.opp?.tags?.back||[])]},notes:{...b.opp.notes,...(x.opp?.notes||{})}},
+    sections:Array.isArray(x.sections)?ALL_SEC.filter(k=>x.sections.includes(k)):[...ALL_SEC],
+    half:x.half===2?2:1,zone:ZK.includes(x.zone)?x.zone:'a50',seq:Math.max(Number(x.seq)||0,...x.events.map(e=>Number(e.id)||0),0)};
+}
+function load(){try{const r=localStorage.getItem(KEY);if(r)return normalise(JSON.parse(r))}catch(e){}return blank()}
+function accrue(s,now){
+  if(!s.acc||!s.clocks[s.half].start) return s.acc?{...s,acc:null}:s;
+  const d=(now-s.acc)/1000; if(d<=0) return s;
+  const h=s.half,z=s.zone,p=s.poss;
+  return {...s,acc:now,terr:{...s.terr,[h]:{...s.terr[h],[z]:{...s.terr[h][z],[p]:s.terr[h][z][p]+d}}}};
+}
+
+/* ---------- stats ---------- */
+function calc(s,f){
+  const hs=f==='all'?[1,2]:[f];
+  const ev=s.events.filter(e=>hs.includes(e.half)).slice().sort((a,b)=>a.half-b.half||a.t-b.t||a.id-b.id);
+  const c={}; for(const e of ev){const k=e.k+'.'+e.v+'.'+e.team;c[k]=(c[k]||0)+1}
+  const n=(k,v,t='us')=>c[k+'.'+v+'.'+t]||0;
+  const pts=t=>n('score','try',t)*5+n('score','con',t)*2+(n('score','pg',t)+n('score','dg',t))*3;
+  const ent={us:[],opp:[]}; let open={us:null,opp:null},lastTry={us:null,opp:null},half=0;
+  for(const e of ev){
+    if(e.half!==half){half=e.half;open={us:null,opp:null};lastTry={us:null,opp:null}}
+    const o=e.team==='us'?'opp':'us';
+    if(e.k==='e22'){const x={pts:0,scored:false,half:e.half};ent[e.team].push(x);open[e.team]=x;open[o]=null;lastTry[e.team]=null}
+    else if(e.k==='score'){
+      if(e.v==='con'){if(lastTry[e.team])lastTry[e.team].pts+=2;lastTry[e.team]=null}
+      else{const x=open[e.team];if(x){x.scored=true;x.pts+=PTS[e.v]}lastTry[e.team]=(e.v==='try'&&x)?x:null;open[e.team]=null;open[o]=null}
+    }
+  }
+  const T=zeroTerr(); for(const h of hs)for(const z of ZK)for(const t of ['us','opp'])T[z][t]+=s.terr[h][z][t];
+  const zt=z=>T[z].us+T[z].opp, tot=ZK.reduce((m,z)=>m+zt(z),0);
+  const e=t=>{const a=ent[t];const sc=a.filter(x=>x.scored).length;const p=a.reduce((m,x)=>m+x.pts,0);return {n:a.length,sc,pct:pct(sc,a.length),pts:p,ppe:a.length?p/a.length:null,list:a}};
+  const pens=t=>Object.keys(PEN).reduce((m,k)=>m+n('pen',k,t),0);
+  return {n,pts,ent:e,T,tot,zt,zonePct:z=>pct(zt(z),tot),possPct:pct(ZK.reduce((m,z)=>m+T[z].us,0),tot),oppHalf:pct(zt('a50')+zt('opp'),tot),possIn:z=>pct(T[z].us,zt(z)),
+    pens,mtTot:n('mt','ruck')+n('mt','mid')+n('mt','wide'),count:ev.length,
+    rate:(k,a,b)=>({w:n(k,a),l:n(k,b),t:n(k,a)+n(k,b),p:pct(n(k,a),n(k,a)+n(k,b))})};
+}
+
+function alerts(st,on=()=>true){
+  const A=[],add=(sec,sev,tone,title,detail)=>on(sec)&&A.push({sev,tone,title,detail});
+  const TIP={bd:'Roll away, enter through the gate, release the tackled player.',off:'Hindmost foot at every ruck. Reset onside before you chase.',sp:'Get square and stable at engagement; no early pushes.',fp:'Tackle height and clear-outs — one more and it is a card.'};
+  for(const k in PEN){const x=st.n('pen',k);if(x>=3)add('disc',40+x*10,'bad',`Warning: ${x} ${PEN[k].toLowerCase()} penalties conceded`,TIP[k])}
+  const tp=st.pens('us'); if(tp>=8) add('disc',35+tp*2,'bad',`${tp} penalties conceded overall`,'Discipline is handing them territory and points.');
+  const lo=st.rate('lo','won','lost'); if(lo.t>=3&&lo.p<80) add('set',40+(80-lo.p),lo.p<70?'bad':'warn',`Lineout at ${lo.p}% — simplify calls`,`${lo.w}/${lo.t} won. Go front and middle; short options.`);
+  const sc=st.rate('sc','won','lost'); if(sc.t>=2&&sc.p<80) add('set',38+(80-sc.p)/2,'warn',`Scrum at ${sc.p}% on our ball`,`${sc.w}/${sc.t} won. Lower, square, hit and hold on the hit.`);
+  const MTT={ruck:'Guard and pillar set early; chop low around the fringes.',mid:'Inside-shoulder connection 10 to 12. No lazy drift.',wide:'Edge defenders hold width and trust the drift.'};
+  for(const k in MT){const x=st.n('mt',k);if(x>=3)add('def',35+x*8,'bad',`${x} missed tackles in the ${MT[k].toLowerCase()}`,MTT[k])}
+  const rk=st.rate('ruck','q','s'),slow=rk.t?100-rk.p:0; if(rk.t>=8&&slow>=40) add('brk',30+slow/2,'warn',`Slow ball at ${slow}% of rucks`,'First two cleaners arrive faster; carriers win the fall.');
+  const gl=st.rate('gl','won','lost'); if(gl.t>=8&&gl.p<50) add('brk',35+(50-gl.p),'warn',`Losing the gainline — ${gl.p}% won`,'Carry square and late, two-man pods with a tip-on.');
+  const to=st.rate('to','won','lost'); if(to.l-to.w>=2) add('brk',30+(to.l-to.w)*8,'bad',`Turnovers: ${to.w} won, ${to.l} conceded`,'Ball security in contact; support within one metre.');
+  const eu=st.ent('us'); if(eu.n>=3&&eu.pct<50) add('score',38+(50-eu.pct)/2,'warn',`Only ${eu.sc} of ${eu.n} 22m entries converted`,'Be patient in the red zone: build phases, no forced passes.');
+  const eo=st.ent('opp'); if(eo.n>=3&&eo.pct>=67) add('score',40,'bad',`They are scoring on ${eo.sc} of ${eo.n} visits to our 22`,'Stop the entry: exit cleanly and limit penalties in our half.');
+  const ex=st.rate('ex','clean','fail'); if(ex.l>=2) add('kick',30+ex.l*8,'bad',`${ex.l} failed 22m exits`,'Win the first ruck, then kick long and contestable.');
+  const ct=st.rate('ct','reg','lost'); if(ct.l>=3&&ct.l>ct.w) add('kick',30,'warn',`Losing the air: ${ct.w}/${ct.t} contestables regained`,'Better hang time; chasers arrive together.');
+  const lb=st.n('lb','conc'); if(lb>=2) add('def',35+lb*6,'bad',`${lb} line breaks conceded`,'Inside cover and scramble lines — chase the ball, not the man.');
+  const o22=st.zonePct('own'); if(st.tot>300&&o22>=30) add('terr',32,'warn',`${o22}% of the game played in our red zone (own 22)`,'Exit earlier and play territory.');
+  if(lo.t>=4&&lo.p>=90) add('set',22,'good',`Lineout ${lo.p}% — keep calling it`,`${lo.w}/${lo.t} won.`);
+  if(rk.t>=8&&rk.p>=65) add('brk',20,'good',`Quick ball on ${rk.p}% of rucks`,'Keep the tempo: pick and go, play wide early.');
+  if(eu.n>=3&&eu.pct>=67) add('score',21,'good',`Clinical: ${eu.sc}/${eu.n} 22m entries scored`,`${eu.ppe.toFixed(1)} points per entry.`);
+  if(to.w>=to.l+2) add('brk',19,'good',`Turnover edge: ${to.w} won v ${to.l} conceded`,'Jackals are on top. Keep competing.');
+  const po=st.pens('opp'); if(po>=tp+3) add('disc',18,'good',`Discipline edge: ${tp} v ${po} penalties`,'Keep them under pressure; they are cracking.');
+  if(gl.t>=8&&gl.p>=60) add('brk',17,'good',`Winning the gainline — ${gl.p}%`,'Carriers are on top.');
+  return A.sort((a,b)=>b.sev-a.sev);
+}
+
+/* table rows shared by report + summary */
+const ROWS=[
+  {g:'Scoring',l:'Points (us–opp)',get:s=>`${s.pts('us')}–${s.pts('opp')}`,val:s=>s.pts('us')-s.pts('opp'),up:1},
+  {l:'Tries (us–opp)',get:s=>`${s.n('score','try')}–${s.n('score','try','opp')}`,val:s=>s.n('score','try')-s.n('score','try','opp'),up:1},
+  {l:'22m entries',get:s=>`${s.ent('us').n}`,val:s=>s.ent('us').n,up:1},
+  {l:'22m conversion',get:s=>{const e=s.ent('us');return e.n?`${e.sc}/${e.n} (${e.pct}%)`:'–'},val:s=>s.ent('us').pct,up:1},
+  {l:'Points per 22m entry',get:s=>{const e=s.ent('us');return e.ppe==null?'–':e.ppe.toFixed(1)},val:s=>s.ent('us').ppe,up:1},
+  {l:'Opp 22m conversion',get:s=>{const e=s.ent('opp');return e.n?`${e.sc}/${e.n} (${e.pct}%)`:'–'},val:s=>s.ent('opp').pct,up:0},
+  {g:'Territory',l:'Time in opposition half',get:s=>P(s.oppHalf),val:s=>s.oppHalf,up:1},
+  {l:'Green zone (opp 22–try line)',get:s=>P(s.zonePct('opp')),val:s=>s.zonePct('opp'),up:1},
+  {l:'Yellow zone (halfway–opp 22)',get:s=>P(s.zonePct('a50')),val:s=>s.zonePct('a50'),up:1},
+  {l:'Orange zone (own 22–halfway)',get:s=>P(s.zonePct('o50')),val:s=>s.zonePct('o50'),up:0},
+  {l:'Red zone (try line–own 22)',get:s=>P(s.zonePct('own')),val:s=>s.zonePct('own'),up:0},
+  {l:'Possession',get:s=>P(s.possPct),val:s=>s.possPct,up:1},
+  {g:'Set piece',l:'Lineout (own ball)',get:s=>{const r=s.rate('lo','won','lost');return r.t?`${r.w}/${r.t} (${r.p}%)`:'–'},val:s=>s.rate('lo','won','lost').p,up:1},
+  {l:'Scrum (own ball)',get:s=>{const r=s.rate('sc','won','lost');return r.t?`${r.w}/${r.t} (${r.p}%)`:'–'},val:s=>s.rate('sc','won','lost').p,up:1},
+  {g:'Discipline',l:'Penalties conceded – us',get:s=>`${s.pens('us')}`,val:s=>s.pens('us'),up:0},
+  {l:'Penalties conceded – opp',get:s=>`${s.pens('opp')}`,val:s=>s.pens('opp'),up:1},
+  {g:'Breakdown',l:'Quick ball',get:s=>{const r=s.rate('ruck','q','s');return r.t?`${r.p}% of ${r.t}`:'–'},val:s=>s.rate('ruck','q','s').p,up:1},
+  {l:'Gainline won',get:s=>{const r=s.rate('gl','won','lost');return r.t?`${r.p}% of ${r.t}`:'–'},val:s=>s.rate('gl','won','lost').p,up:1},
+  {l:'Turnovers won / conceded',get:s=>`${s.n('to','won')} / ${s.n('to','lost')}`,val:s=>s.n('to','won')-s.n('to','lost'),up:1},
+  {g:'Defence',l:'Missed tackles',get:s=>`${s.mtTot}`,val:s=>s.mtTot,up:0},
+  {l:'…around ruck',get:s=>`${s.n('mt','ruck')}`,val:s=>s.n('mt','ruck'),up:0},
+  {l:'…10/12 channel',get:s=>`${s.n('mt','mid')}`,val:s=>s.n('mt','mid'),up:0},
+  {l:'…wide',get:s=>`${s.n('mt','wide')}`,val:s=>s.n('mt','wide'),up:0},
+  {l:'Line breaks made / conceded',get:s=>`${s.n('lb','made')} / ${s.n('lb','conc')}`,val:s=>s.n('lb','made')-s.n('lb','conc'),up:1},
+  {g:'Exits & kicking',l:'Clean 22m exits',get:s=>{const r=s.rate('ex','clean','fail');return r.t?`${r.w}/${r.t} (${r.p}%)`:'–'},val:s=>s.rate('ex','clean','fail').p,up:1},
+  {l:'Contestables regained',get:s=>{const r=s.rate('ct','reg','lost');return r.t?`${r.w}/${r.t} (${r.p}%)`:'–'},val:s=>s.rate('ct','reg','lost').p,up:1},
+];
+
+{const G2S={Scoring:'score',Territory:'terr','Set piece':'set',Discipline:'disc',Breakdown:'brk',Defence:'def','Exits & kicking':'kick'};let g;for(const r of ROWS){if(r.g)g=r.g;r.sec=G2S[g]}}
+function scoreLine(st,t){
+  const parts=[['try','T'],['con','C'],['pg','PG'],['dg','DG']].map(([k,a])=>st.n('score',k,t)?`${st.n('score',k,t)}${a}`:null).filter(Boolean);
+  return parts.length?parts.join(' '):'no scores';
+}
+function summary(s){
+  const A=calc(s,'all'),H1=calc(s,1),H2=calc(s,2),m=s.meta,L=[];
+  L.push(`🏉 ${m.us} ${A.pts('us')} – ${A.pts('opp')} ${m.opp}`);
+  const sub=[m.comp,m.venue,fmtDate(m.date)].filter(Boolean).join(' · '); if(sub)L.push(sub);
+  L.push(`Half-time: ${H1.pts('us')}–${H1.pts('opp')}`,'');
+  if(has(s,'score'))L.push('SCORING',`${m.us}: ${scoreLine(A,'us')}`,`${m.opp}: ${scoreLine(A,'opp')}`,'');
+  L.push('TOP TAKEAWAYS');
+  const al=alerts(A,k=>has(s,k)).slice(0,3); if(al.length) al.forEach(a=>L.push(`${a.tone==='good'?'✅':'⚠️'} ${a.title}`)); else L.push('—');
+  L.push('',`HALF BY HALF (1st | 2nd | Match) — tracked: ${SECTIONS.filter(x=>has(s,x.k)).map(x=>x.l.split(' ·')[0]).join(', ')}`);
+  let g=''; for(const r of ROWS.filter(r=>has(s,r.sec))){if(r.g&&r.g!==g){g=r.g;L.push(`— ${g} —`)} L.push(`${r.l}: ${r.get(H1)} | ${r.get(H2)} | ${r.get(A)}`)}
+  if(has(s,'disc')){L.push('','PENALTIES BY TYPE (us | opp)'); for(const k in PEN) L.push(`${PEN[k]}: ${A.n('pen',k)} | ${A.n('pen',k,'opp')}`);}
+  const adj=s.ht.adj.filter(x=>x.trim()), wk=s.ht.weak.filter(x=>x.trim());
+  if(adj.length){L.push('','HALF-TIME ADJUSTMENTS');adj.forEach((x,i)=>L.push(`${i+1}. ${x.trim()}`))}
+  if(wk.length){L.push('','OPPOSITION WEAKNESSES TO EXPLOIT');wk.forEach((x,i)=>L.push(`${i+1}. ${x.trim()}`))}
+  const on=[]; for(const k in OPP_TAGS){const t=s.opp.tags[k]||[],nt=(s.opp.notes[k]||'').trim(); if(t.length||nt) on.push(`${OPP_TAGS[k].l}: ${[t.join(', '),nt].filter(Boolean).join(' — ')}`)}
+  if(s.opp.notes.general?.trim()) on.push(`Notes: ${s.opp.notes.general.trim()}`);
+  if(on.length){L.push('',`OPPOSITION TENDENCIES (${m.opp})`);on.forEach(x=>L.push('• '+x))}
+  return L.join('\n');
+}
+
+/* ---------- demo ---------- */
+function demo(){
+  const s=blank(); s.meta={us:'Riverside RFC',opp:'Northfield',date:localDate(),venue:'Riverside Park',comp:'League round 9'};
+  const E=[]; const add=(h,m,k,v,team='us')=>E.push({h,m,k,v,team});
+  const spread=(h,n,k,v,off,team='us')=>{for(let i=0;i<n;i++)add(h,(h===1?0:40)+1+((i+0.5)*38/n+off)%38,k,v,team)};
+  [[1,2,'pen','off'],[1,3,'lo','won'],[1,5,'e22','entry','opp'],[1,6,'score','pg','opp'],[1,8,'lo','won'],[1,9,'to','won'],[1,10,'e22','entry'],[1,11,'ex','clean'],
+   [1,12,'lo','lost'],[1,13,'to','lost'],[1,14,'mt','mid'],[1,15,'lb','conc'],[1,15.5,'pen','sp'],[1,16,'e22','entry','opp'],[1,17,'score','try','opp'],[1,18,'score','con','opp'],
+   [1,19,'ex','fail'],[1,19.5,'pen','off'],[1,20,'sc','won'],[1,21,'pen','off','opp'],[1,22,'e22','entry'],[1,23,'ct','reg'],[1,24,'score','try'],[1,25,'score','con'],
+   [1,26,'lo','won'],[1,27,'pen','bd'],[1,27.5,'pen','bd'],[1,28,'mt','mid'],[1,28.5,'pen','fp','opp'],[1,29,'ct','lost'],[1,30,'pen','off'],[1,31,'e22','entry','opp'],[1,32,'score','pg','opp'],
+   [1,33,'sc','won'],[1,33.5,'pen','sp','opp'],[1,34,'lo','lost'],[1,35,'mt','ruck'],[1,36,'e22','entry'],[1,36.5,'pen','bd','opp'],[1,37,'score','pg'],[1,38,'mt','mid'],[1,39,'pen','off'],[1,39.5,'ex','clean'],[1,40,'lo','won'],
+   [2,42,'lo','won'],[2,44,'e22','entry'],[2,45,'lo','won'],[2,46,'score','try'],[2,47,'score','con'],[2,48,'pen','bd'],[2,49,'ct','lost'],[2,50,'sc','won'],[2,51,'pen','sp','opp'],[2,52,'to','won'],[2,53,'lb','made'],
+   [2,54,'e22','entry'],[2,55,'ex','clean'],[2,56,'pen','off','opp'],[2,57,'score','pg'],[2,58,'lo','won'],[2,58.5,'pen','bd','opp'],[2,59,'mt','wide'],[2,60,'e22','entry','opp'],[2,61,'lb','conc'],[2,62,'score','try','opp'],[2,63,'score','con','opp'],
+   [2,63.5,'pen','off','opp'],[2,64,'ex','clean'],[2,65,'ct','reg'],[2,66,'lo','lost'],[2,67,'sc','lost'],[2,68,'e22','entry'],[2,69,'to','lost'],[2,70,'pen','bd','opp'],[2,71,'e22','entry'],[2,71.5,'sc','won'],[2,72,'lb','made'],
+   [2,73,'score','try'],[2,74,'score','con'],[2,75,'pen','fp'],[2,76,'ex','clean'],[2,77,'mt','ruck'],[2,78,'to','won'],[2,79,'lo','won'],[2,79.5,'ct','reg']
+  ].forEach(a=>add(...a));
+  spread(1,9,'ruck','q',.3);spread(1,6,'ruck','s',.9);spread(1,7,'gl','won',.6);spread(1,8,'gl','lost',.1);
+  spread(2,14,'ruck','q',.4);spread(2,4,'ruck','s',.7);spread(2,11,'gl','won',.2);spread(2,5,'gl','lost',.8);
+  E.sort((a,b)=>a.h-b.h||a.m-b.m); const now=Date.now();
+  s.events=E.map((e,i)=>({id:i+1,k:e.k,v:e.v,team:e.team,half:e.h,t:Math.round(e.m*60000),at:now-(95-e.m)*60000}));
+  s.seq=E.length; s.half=2;
+  s.clocks={1:{base:HALF_MS+95000,start:null},2:{base:HALF_MS+130000,start:null}};
+  s.terr={1:{own:{us:180,opp:420},o50:{us:240,opp:300},a50:{us:360,opp:240},opp:{us:420,opp:240}},2:{own:{us:150,opp:270},o50:{us:270,opp:270},a50:{us:420,opp:210},opp:{us:630,opp:180}}};
+  s.ht={adj:['Offside line: hindmost foot at every ruck — reset before the chase','Lineout: front and middle ball only, no throws to the tail','10 and 12 tackle on the inside shoulder; hold the connection'],
+        weak:['Their rush leaves grubber space behind 12','Slow 15 across the field — kick to the blindside corner']};
+  s.opp={tags:{def:['Hard rush midfield','Weak short-side'],att:['Heavy forward pods','Plays off 9'],back:['Slow 15 pendulum','Leaves blindside wing open']},
+    notes:{def:'12 shoots out of the line on first phase.',att:'Two pods off 9 inside our 22, then crash ball 12.',back:'Wingers sit flat on first-phase lineout.',general:'Their 7 is excellent over the ball; clear out early. Worth reviewing min 15–18 and 60–62 on video.'}};
+  return s;
+}
+
+/* ---------- UI atoms ---------- */
+const TONE={
+  good:'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700',
+  bad:'bg-red-600 border-red-700 text-white hover:bg-red-700',
+  warn:'bg-amber-400 border-amber-500 text-slate-950 hover:bg-amber-300',
+  us:'bg-emerald-800 border-emerald-900 text-white hover:bg-emerald-900',
+  opp:'bg-slate-700 border-slate-800 text-white hover:bg-slate-800 dark:bg-slate-300 dark:border-slate-200 dark:text-slate-950 dark:hover:bg-slate-200',
+  neutral:'bg-white border-slate-300 text-slate-950 hover:bg-slate-50 dark:bg-slate-800 dark:border-slate-600 dark:text-white dark:hover:bg-slate-700',
+};
+function Tap({label,count,tone='neutral',onClick,sub,className=''}){
+  const [k,setK]=useState(0);
+  return <button type="button" onClick={()=>{setK(x=>x+1);onClick&&onClick()}}
+    className={`relative overflow-hidden min-h-[56px] rounded-xl border-2 px-3 py-2 font-semibold text-[15px] leading-tight select-none transition-transform active:scale-[.95] focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-400 ${TONE[tone]} ${className}`}>
+    {k>0&&<span key={k} className="pop absolute inset-0"/>}
+    <span className="relative flex items-center justify-between gap-2">
+      <span className="text-left">{label}{sub&&<span className="block text-xs font-medium opacity-80">{sub}</span>}</span>
+      {count!=null&&<span className="tnum font-display text-2xl leading-none">{count}</span>}
+    </span>
+  </button>;
+}
+function Card({title,icon,right,children,className='',hide}){
+  if(hide) return null;
+  return <section className={`rounded-2xl border-2 border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 ${className}`}>
+    <header className="mb-3 flex items-center justify-between gap-2">
+      <h2 className="flex items-center gap-2 font-display text-xl font-bold tracking-wide">{icon&&<Ic n={icon} className="h-5 w-5 text-emerald-600 dark:text-emerald-400"/>}{title}</h2>
+      {right}
+    </header>{children}
+  </section>;
+}
+const pctTone=(p,good=80,ok=65)=>p==null?'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200':p>=good?'bg-emerald-600 text-white':p>=ok?'bg-amber-400 text-slate-950':'bg-red-600 text-white';
+const Pill=({p,good,ok,children})=><span className={`tnum rounded-lg px-2.5 py-1 font-display text-lg font-bold ${pctTone(p,good,ok)}`}>{children??P(p)}</span>;
+const Sub=({children})=><div className="mb-2 mt-1 text-sm font-semibold text-slate-600 dark:text-slate-300">{children}</div>;
+function Seg({options,value,onChange,big}){
+  return <div className="inline-flex rounded-xl border-2 border-slate-700 bg-slate-800 p-1" role="group">
+    {options.map(o=><button key={o.v} type="button" aria-pressed={value===o.v} onClick={()=>onChange(o.v)}
+      className={`${big?'min-h-[44px] px-2.5 text-lg sm:min-h-[48px] sm:px-4':'min-h-[44px] px-3 text-base'} rounded-lg font-display font-bold tracking-wide transition focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-400 ${value===o.v?'bg-amber-400 text-slate-950':'text-slate-200 hover:bg-slate-700'}`}>{o.l}</button>)}
+  </div>;
+}
+function Split({label,us,opp,usV=us,oppV=opp,usCls='bg-emerald-600',oppCls='bg-slate-500 dark:bg-slate-400'}){
+  const t=(usV||0)+(oppV||0), w=t?100*(usV||0)/t:50;
+  return <div className="py-1.5">
+    <div className="mb-1 flex items-baseline justify-between gap-2 text-sm"><b className="tnum font-display text-xl">{us}</b><span className="text-center font-semibold text-slate-600 dark:text-slate-300">{label}</span><b className="tnum font-display text-xl">{opp}</b></div>
+    <div className={`flex h-3 overflow-hidden rounded-full ${t?'':'opacity-30'} bg-slate-200 dark:bg-slate-700`}><div className={usCls} style={{width:w+'%'}}/><div className={`flex-1 ${oppCls}`}/></div>
+  </div>;
+}
+function Rate({label,r,good=80,ok=65,wl=['won','lost']}){
+  return <div className="py-1.5">
+    <div className="mb-1 flex items-center justify-between gap-2"><span className="font-semibold">{label}</span><span className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300"><span className="tnum">{r.w} {wl[0]} · {r.l} {wl[1]}</span><Pill p={r.p} good={good} ok={ok}/></span></div>
+    <div className={`flex h-3 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700 ${r.t?'':'opacity-30'}`}><div className="bg-emerald-600" style={{width:(r.t?100*r.w/r.t:0)+'%'}}/><div className="bg-red-500" style={{width:(r.t?100*r.l/r.t:0)+'%'}}/></div>
+  </div>;
+}
+function Modal({title,onClose,children,wide}){
+  useEffect(()=>{const f=e=>e.key==='Escape'&&onClose();addEventListener('keydown',f);return()=>removeEventListener('keydown',f)},[onClose]);
+  return <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/70 p-0 sm:items-center sm:p-4" onClick={onClose}>
+    <div role="dialog" aria-modal="true" aria-label={title} onClick={e=>e.stopPropagation()} className={`max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 pb-8 text-slate-950 shadow-2xl dark:bg-slate-900 dark:text-white sm:rounded-2xl ${wide?'max-w-2xl':'max-w-md'}`}>
+      <div className="mb-4 flex items-center justify-between"><h2 className="font-display text-2xl font-bold">{title}</h2><button onClick={onClose} className="grid h-11 w-11 place-items-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close"><Ic n="X"/></button></div>
+      {children}
+    </div>
+  </div>;
+}
+const inputCls='w-full rounded-xl border-2 border-slate-300 bg-white px-3 py-2.5 text-base text-slate-950 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 dark:border-slate-600 dark:bg-slate-800 dark:text-white';
+const btn='inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-2 px-4 font-semibold transition active:scale-[.97] focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-400';
+
+/* ---------- App ---------- */
+function App(){
+  const [s,setS]=useState(load);
+  const [now,setNow]=useState(Date.now());
+  const [tab,setTab]=useState(()=>['live','halftime','report'].includes(location.hash.slice(1))?location.hash.slice(1):'live');
+  const [toast,setToast]=useState(null);
+  const [modal,setModal]=useState(null);
+  const [theme,setTheme]=useState(()=>{try{return localStorage.getItem(UIKEY)||'auto'}catch(e){return 'auto'}});
+  const [saveOk,setSaveOk]=useState(true);
+  const tRef=useRef();
+
+  useEffect(()=>{try{localStorage.setItem(KEY,JSON.stringify(s));setSaveOk(true)}catch(e){setSaveOk(false)}},[s]);
+  useEffect(()=>{const id=setInterval(()=>{const t=Date.now();setNow(t);setS(x=>accrue(x,t))},1000);return()=>clearInterval(id)},[]);
+  useEffect(()=>{const f=()=>{const h=location.hash.slice(1);if(['live','halftime','report'].includes(h))setTab(h)};addEventListener('hashchange',f);return()=>removeEventListener('hashchange',f)},[]);
+  useEffect(()=>{
+    try{localStorage.setItem(UIKEY,theme)}catch(e){}
+    const root=document.documentElement,mq=matchMedia('(prefers-color-scheme: dark)');
+    const apply=()=>{const dt=root.getAttribute('data-theme');const dark=theme==='night'||(theme==='auto'&&(dt?dt==='dark':mq.matches));root.classList.toggle('dark',dark)};
+    apply(); const mo=new MutationObserver(apply); mo.observe(root,{attributes:true,attributeFilter:['data-theme']}); mq.addEventListener('change',apply);
+    return()=>{mo.disconnect();mq.removeEventListener('change',apply)};
+  },[theme]);
+
+  const go=t=>{setTab(t);try{history.replaceState(null,'','#'+t)}catch(e){location.hash=t}window.scrollTo(0,0)};
+  const flash=(msg,undo,tone)=>{clearTimeout(tRef.current);setToast({msg,undo,tone,id:Date.now()});tRef.current=setTimeout(()=>setToast(null),2600)};
+  const teamName=t=>t==='us'?s.meta.us:s.meta.opp;
+
+  const log=(k,v,team='us')=>{
+    vibrate(); const t=Date.now();
+    setS(x=>{const y=accrue(x,t);const id=y.seq+1;return {...y,seq:id,events:[...y.events,{id,k,v,team,half:y.half,t:matchMs(y,t),at:t}]}});
+    const lbl=LABEL[k][v]; flash(`${k==='score'||k==='e22'||k==='pen'?teamName(team)+' · ':''}${lbl}${k==='score'?` +${PTS[v]}`:''} · ${mmss(matchMs(s,t))}`,true);
+  };
+  const undo=()=>{
+    if(!s.events.length){flash('Nothing to undo');return}
+    vibrate(); const e=s.events[s.events.length-1];
+    setS(x=>({...x,events:x.events.slice(0,-1)}));
+    flash(`Undone: ${LABEL[e.k][e.v]}${e.k==='score'||e.k==='pen'||e.k==='e22'?' ('+teamName(e.team)+')':''}`,false,'warn');
+  };
+  const removeEvent=id=>{setS(x=>({...x,events:x.events.filter(e=>e.id!==id)}));flash('Event removed',false,'warn')};
+  const clock=act=>{
+    const t=Date.now(); vibrate();
+    setS(x=>{const h=x.half,c=x.clocks[h];
+      if(act==='start'&&!c.start) return {...x,acc:t,clocks:{...x.clocks,[h]:{...c,start:t}}};
+      if(act==='pause'&&c.start){const y=accrue(x,t);return {...y,acc:null,clocks:{...y.clocks,[h]:{base:c.base+t-c.start,start:null}}}}
+      if(act==='reset'){const y=accrue(x,t);return {...y,acc:c.start?t:null,clocks:{...y.clocks,[h]:{base:0,start:c.start?t:null}}}}
+      return x;});
+  };
+  const setHalf=h=>{
+    if(h===s.half)return; const t=Date.now(); vibrate();
+    setS(x=>{let y=accrue(x,t);const c=y.clocks[y.half];if(c.start)y={...y,acc:null,clocks:{...y.clocks,[y.half]:{base:c.base+t-c.start,start:null}}};return {...y,half:h}});
+    flash(`${h===1?'1st':'2nd'} half — new events tagged ${h===1?'H1':'H2'}`);
+  };
+  const setZone=z=>{vibrate();const t=Date.now();setS(x=>({...accrue(x,t),zone:z}))};
+  const setPoss=p=>{vibrate();const t=Date.now();setS(x=>({...accrue(x,t),poss:p}))};
+  const upd=fn=>setS(x=>fn(structuredClone(x)));
+
+  const ask=(title,body,confirmLabel,action,tone='bad')=>setModal({type:'confirm',title,body,confirmLabel,action,tone});
+  const loadDemo=()=>ask('Load demo match?','This replaces the current match on this device with a full sample game (Riverside RFC v Northfield).','Load demo',()=>{setS(demo());go('halftime');flash('Demo match loaded')},'good');
+  const newMatch=()=>ask('Start a new match?','All events, territory, notes and opposition tags will be cleared. Export first if you want to keep this match.','Clear and start',()=>{setS(x=>({...blank(),sections:x.sections,meta:{...blank().meta,us:x.meta.us}}));go('live');flash('New match ready — good luck!')});
+
+  const running=!!s.clocks[s.half].start;
+  const A=useMemo(()=>calc(s,'all'),[s]);
+
+  return <div className="min-h-screen pb-28">
+    {/* Scoreboard bar */}
+    <div className="sticky top-0 z-30 bg-slate-950 text-white shadow-lg" style={{paddingTop:'env(safe-area-inset-top)'}}>
+      <div className="mx-auto max-w-6xl px-3 pt-2 sm:px-4">
+        <div className="flex items-center gap-2">
+          <div className="flex flex-1 items-center justify-center gap-3 sm:justify-start">
+            <div className="min-w-0 text-right"><div className="truncate text-xs font-semibold uppercase text-emerald-300 sm:text-sm">{s.meta.us}</div></div>
+            <div className="tnum shrink-0 whitespace-nowrap font-display text-4xl font-extrabold leading-none sm:text-5xl"><span className="text-emerald-400">{A.pts('us')}</span><span className="mx-1.5 text-slate-500">–</span><span>{A.pts('opp')}</span></div>
+            <div className="min-w-0"><div className="truncate text-xs font-semibold uppercase text-slate-300 sm:text-sm">{s.meta.opp}</div></div>
+          </div>
+          <button onClick={()=>setModal({type:'menu'})} className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border-2 border-slate-700 hover:bg-slate-800 focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-400" aria-label="Match menu"><Ic n="Menu" className="h-6 w-6"/></button>
+        </div>
+        <div className="flex items-center justify-between gap-1.5 py-2 sm:gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className={`tnum rounded-xl px-2 py-1.5 text-center font-display text-[26px] font-bold leading-tight sm:min-w-[92px] sm:text-3xl ${running?'bg-emerald-500 text-slate-950':'bg-slate-800 text-amber-300'}`} aria-live="off">{mmss(matchMs(s,now))}</div>
+            <button onClick={()=>clock(running?'pause':'start')} className={`grid h-12 w-12 place-items-center rounded-xl ${running?'bg-amber-400 text-slate-950':'bg-emerald-500 text-slate-950'} active:scale-95 focus:outline-none focus-visible:ring-4 focus-visible:ring-white`} aria-label={running?'Pause clock':'Start clock'}><Ic n={running?'Pause':'Play'} className="h-6 w-6"/></button>
+            <button onClick={()=>ask(`Reset ${s.half===1?'1st':'2nd'}-half clock?`,'The clock for this half goes back to its start. Logged events keep their times.','Reset clock',()=>clock('reset'),'warn')} className="hidden h-12 w-12 place-items-center rounded-xl border-2 border-slate-700 text-slate-200 hover:bg-slate-800 active:scale-95 sm:grid" aria-label="Reset clock"><Ic n="RotateCcw"/></button>
+          </div>
+          <Seg big value={s.half} onChange={setHalf} options={[{v:1,l:<>1st<span className="hidden sm:inline"> half</span></>},{v:2,l:<>2nd<span className="hidden sm:inline"> half</span></>}]}/>
+          <button onClick={undo} className="inline-flex h-12 shrink-0 items-center gap-1.5 rounded-xl bg-red-600 px-2.5 sm:px-4 font-display text-lg font-bold tracking-wide text-white hover:bg-red-700 active:scale-95 focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-400"><Ic n="Undo2"/>Undo<span className="hidden sm:inline"> last</span></button>
+        </div>
+      </div>
+    </div>
+
+    {!saveOk&&<div className="bg-red-600 px-4 py-2 text-center font-semibold text-white">This browser is not saving — export your match from the menu before closing.</div>}
+
+    <main className="mx-auto max-w-6xl px-3 pt-4 sm:px-4">
+      {tab==='live'&&<Live openSections={()=>setModal({type:'sections'})} s={s} A={A} log={log} setZone={setZone} setPoss={setPoss} running={running} removeEvent={removeEvent} loadDemo={loadDemo} newMatch={newMatch}/>}
+      {tab==='halftime'&&<Halftime s={s} upd={upd} loadDemo={loadDemo}/>}
+      {tab==='report'&&<Report s={s} upd={upd} loadDemo={loadDemo} flash={flash}/>}
+    </main>
+
+    {toast&&<div key={toast.id} className="toast-in fixed inset-x-0 bottom-24 z-40 flex justify-center px-3" role="status" aria-live="polite">
+      <div className={`flex max-w-lg items-center gap-3 rounded-2xl px-4 py-3 font-semibold shadow-2xl ${toast.tone==='warn'?'bg-amber-400 text-slate-950':'bg-slate-950 text-white ring-2 ring-emerald-500'}`}>
+        <Ic n={toast.tone==='warn'?'Undo2':'CircleCheck'} className="h-5 w-5 shrink-0"/><span>{toast.msg}</span>
+        {toast.undo&&<button onClick={undo} className="ml-1 min-h-[40px] rounded-lg bg-red-600 px-3 text-sm font-bold text-white">Undo</button>}
+      </div>
+    </div>}
+
+    <nav className="fixed inset-x-0 bottom-0 z-30 border-t-2 border-slate-800 bg-slate-950" style={{paddingBottom:'env(safe-area-inset-bottom)'}}>
+      <div className="mx-auto grid max-w-3xl grid-cols-3">
+        {[['live','Live tracker','Activity'],['halftime','Halftime','Megaphone'],['report','Post-match','FileText']].map(([k,l,i])=>
+          <button key={k} onClick={()=>go(k)} aria-current={tab===k?'page':undefined} className={`flex min-h-[64px] flex-col items-center justify-center gap-0.5 font-display text-base font-bold tracking-wide focus:outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-amber-400 ${tab===k?'text-amber-300':'text-slate-400 hover:text-white'}`}>
+            <Ic n={i} className="h-6 w-6"/>{l}{tab===k&&<span className="h-1 w-8 rounded-full bg-amber-300"/>}
+          </button>)}
+      </div>
+    </nav>
+
+    {modal?.type==='confirm'&&<Modal title={modal.title} onClose={()=>setModal(null)}>
+      <p className="mb-5 text-base text-slate-700 dark:text-slate-300">{modal.body}</p>
+      <div className="grid grid-cols-2 gap-3"><button className={`${btn} ${TONE.neutral}`} onClick={()=>setModal(null)}>Cancel</button><button className={`${btn} ${TONE[modal.tone]}`} onClick={()=>{modal.action();setModal(null)}}>{modal.confirmLabel}</button></div>
+    </Modal>}
+    {modal?.type==='sections'&&<Sections s={s} upd={upd} close={()=>setModal(null)}/>}
+    {modal?.type==='menu'&&<Menu openSections={()=>setModal({type:'sections'})} resetClock={()=>clock('reset')} s={s} setS={setS} upd={upd} close={()=>setModal(null)} loadDemo={loadDemo} newMatch={newMatch} theme={theme} setTheme={setTheme} flash={flash}/>}
+  </div>;
+}
+
+/* ---------- Menu ---------- */
+function Menu({openSections,resetClock,s,setS,upd,close,loadDemo,newMatch,theme,setTheme,flash}){
+  const [view,setView]=useState('main'); const [txt,setTxt]=useState(''); const [err,setErr]=useState('');
+  const json=useMemo(()=>JSON.stringify(s,null,1),[s]); const ta=useRef();
+  const copy=async(text,el)=>{try{await navigator.clipboard.writeText(text);flash('Copied to clipboard')}catch(e){el&&el.select();flash('Copy blocked — text selected, copy it manually','','warn')}};
+  const doImport=raw=>{try{const x=normalise(JSON.parse(raw));setS(x);flash(`Imported ${x.events.length} events`);close()}catch(e){setErr('That is not a valid match file: '+e.message)}};
+  const m=s.meta;
+  return <Modal title={view==='export'?'Export match (JSON)':view==='import'?'Import match':'Match menu'} onClose={close} wide={view!=='main'}>
+    {view==='main'&&<div className="space-y-5">
+      <div className="grid grid-cols-2 gap-3">
+        <label className="text-sm font-semibold">Our team<input className={inputCls+' mt-1'} value={m.us} onChange={e=>upd(x=>{x.meta.us=e.target.value;return x})}/></label>
+        <label className="text-sm font-semibold">Opposition<input className={inputCls+' mt-1'} value={m.opp} onChange={e=>upd(x=>{x.meta.opp=e.target.value;return x})}/></label>
+        <label className="text-sm font-semibold">Date<input type="date" className={inputCls+' mt-1'} value={m.date} onChange={e=>upd(x=>{x.meta.date=e.target.value;return x})}/></label>
+        <label className="text-sm font-semibold">Venue<input className={inputCls+' mt-1'} value={m.venue} onChange={e=>upd(x=>{x.meta.venue=e.target.value;return x})}/></label>
+        <label className="col-span-2 text-sm font-semibold">Competition / round<input className={inputCls+' mt-1'} value={m.comp} onChange={e=>upd(x=>{x.meta.comp=e.target.value;return x})}/></label>
+      </div>
+      <button className={`${btn} ${TONE.neutral} w-full`} onClick={openSections}><Ic n="Settings2"/>Sections to record ({s.sections.length===ALL_SEC.length?'all':s.sections.length+' of '+ALL_SEC.length})</button>
+      <div>
+        <div className="mb-2 text-sm font-semibold">Display</div>
+        <div className="grid grid-cols-3 gap-2">{[['auto','Auto','MonitorSmartphone'],['sun','Sunlight','Sun'],['night','Night','Moon']].map(([k,l,i])=>
+          <button key={k} onClick={()=>setTheme(k)} aria-pressed={theme===k} className={`${btn} ${theme===k?TONE.warn:TONE.neutral}`}><Ic n={i}/>{l}</button>)}</div>
+        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Sunlight: crisp white cards with black text for bright grounds.</p>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <button className={`${btn} ${TONE.good}`} onClick={loadDemo}><Ic n="Trophy"/>Load demo match</button>
+        <button className={`${btn} ${TONE.bad}`} onClick={newMatch}><Ic n="Plus"/>Start new match</button>
+        <button className={`${btn} ${TONE.neutral} col-span-2`} onClick={()=>{resetClock();close()}}><Ic n="RotateCcw"/>Reset {s.half===1?'1st':'2nd'}-half clock</button>
+        <button className={`${btn} ${TONE.neutral}`} onClick={()=>setView('export')}><Ic n="Download"/>Export JSON</button>
+        <button className={`${btn} ${TONE.neutral}`} onClick={()=>{setView('import');setErr('')}}><Ic n="Upload"/>Import JSON</button>
+      </div>
+      <p className="text-xs text-slate-500 dark:text-slate-400">Every tap saves straight to this device's browser storage, so a refresh or lost signal keeps the match. {s.events.length} events stored.</p>
+    </div>}
+    {view==='export'&&<div className="space-y-3">
+      <p className="text-sm text-slate-600 dark:text-slate-300">Copy this and paste it into a note, email or file. Import it later on any device to restore the match.</p>
+      <textarea ref={ta} readOnly value={json} className={inputCls+' h-64 font-mono text-xs'} onFocus={e=>e.target.select()}/>
+      <div className="grid grid-cols-2 gap-3"><button className={`${btn} ${TONE.neutral}`} onClick={()=>setView('main')}>Back</button><button className={`${btn} ${TONE.good}`} onClick={()=>copy(json,ta.current)}><Ic n="Copy"/>Copy JSON</button></div>
+      {window.STANDALONE&&<button className={`${btn} ${TONE.neutral} w-full`} onClick={()=>{try{const u=URL.createObjectURL(new Blob([json],{type:'application/json'}));const el=document.createElement('a');el.href=u;el.download=`rugby-${(s.meta.us+'-v-'+s.meta.opp).replace(/[^a-z0-9]+/gi,'-').toLowerCase()}-${s.meta.date||'match'}.json`;document.body.appendChild(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(u),2000)}catch(e){flash('Could not save the file — use Copy JSON instead',false,'warn')}}}><Ic n="Download"/>Save .json file</button>}
+    </div>}
+    {view==='import'&&<div className="space-y-3">
+      <p className="text-sm text-slate-600 dark:text-slate-300">Choose a saved .json file or paste exported text. This replaces the current match.</p>
+      <input type="file" accept=".json,application/json,text/plain" className="block w-full text-base file:mr-3 file:min-h-[48px] file:rounded-xl file:border-0 file:bg-slate-800 file:px-4 file:font-semibold file:text-white"
+        onChange={e=>{const f=e.target.files[0];if(!f)return;f.text().then(doImport)}}/>
+      <textarea value={txt} onChange={e=>setTxt(e.target.value)} placeholder="…or paste match JSON here" className={inputCls+' h-48 font-mono text-xs'}/>
+      {err&&<p className="font-semibold text-red-600">{err}</p>}
+      <div className="grid grid-cols-2 gap-3"><button className={`${btn} ${TONE.neutral}`} onClick={()=>setView('main')}>Back</button><button className={`${btn} ${TONE.good}`} disabled={!txt.trim()} onClick={()=>doImport(txt)}><Ic n="Upload"/>Import</button></div>
+    </div>}
+  </Modal>;
+}
+
+/* ---------- Section picker ---------- */
+function Sections({s,upd,close}){
+  const set=list=>upd(x=>{x.sections=ALL_SEC.filter(k=>list.includes(k));return x});
+  const tog=k=>set(has(s,k)?s.sections.filter(y=>y!==k):[...s.sections,k]);
+  const all=s.sections.length===ALL_SEC.length;
+  const PRE=[['All sections',ALL_SEC],['Score & territory',['score','terr']],['Set piece & discipline',['score','set','disc']],['Attack & defence',['score','brk','def','kick']]];
+  return <Modal title="Sections to record" onClose={close} wide>
+    <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">Only the sections you choose appear on the Live tracker. Halftime alerts, cards, the post-match table and the team summary only show what you record. You can change this mid-match — data already logged is kept.</p>
+    <div className="mb-3 flex flex-wrap gap-2">{PRE.map(([l,list])=>{const on=list.length===s.sections.length&&list.every(k=>has(s,k));return <button key={l} onClick={()=>set(list)} aria-pressed={on} className={`min-h-[44px] rounded-full border-2 px-3 text-sm font-semibold ${on?'border-amber-500 bg-amber-400 text-slate-950':'border-slate-300 bg-white text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100'}`}>{l}</button>})}</div>
+    <div className="grid gap-2">{SECTIONS.map(x=>{const on=has(s,x.k);return <button key={x.k} onClick={()=>tog(x.k)} role="switch" aria-checked={on}
+      className={`flex min-h-[60px] items-center gap-3 rounded-xl border-2 px-3 py-2 text-left transition active:scale-[.98] focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-400 ${on?'border-emerald-600 bg-emerald-50 dark:bg-emerald-950':'border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-800'}`}>
+      <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg ${on?'bg-emerald-600 text-white':'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400'}`}><Ic n={x.i}/></span>
+      <span className="flex-1"><span className="block font-semibold">{x.l}</span><span className="block text-xs text-slate-600 dark:text-slate-400">{x.d}</span></span>
+      <span className={`relative h-7 w-12 shrink-0 rounded-full transition ${on?'bg-emerald-600':'bg-slate-300 dark:bg-slate-600'}`}><span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${on?'left-6':'left-1'}`}/></span>
+    </button>})}</div>
+    <div className="mt-4 grid grid-cols-2 gap-3"><button className={`${btn} ${TONE.neutral}`} onClick={()=>set(all?[]:ALL_SEC)}>{all?'Clear all':'Select all'}</button><button className={`${btn} ${TONE.good}`} onClick={close}>Done</button></div>
+  </Modal>;
+}
+
+/* ---------- View 1: Live ---------- */
+function Live({openSections,s,A,log,setZone,setPoss,running,removeEvent,loadDemo,newMatch}){
+  const H=calc(s,s.half); const n=A.n;
+  const eu=A.ent('us'),eo=A.ent('opp');
+  const recent=s.events.slice(-8).reverse();
+  const scoreCol=(t,tone)=> <div>
+    <div className="mb-2 flex items-baseline justify-between"><span className="truncate font-semibold">{t==='us'?s.meta.us:s.meta.opp}</span><span className="tnum font-display text-3xl font-extrabold">{A.pts(t)}</span></div>
+    <div className="grid grid-cols-2 gap-2">
+      <Tap tone={tone} label="Try" sub="+5" count={n('score','try',t)} onClick={()=>log('score','try',t)}/>
+      <Tap tone={tone} label="Conv" sub="+2" count={n('score','con',t)} onClick={()=>log('score','con',t)}/>
+      <Tap tone={tone} label="Pen goal" sub="+3" count={n('score','pg',t)} onClick={()=>log('score','pg',t)}/>
+      <Tap tone={tone} label="Drop goal" sub="+3" count={n('score','dg',t)} onClick={()=>log('score','dg',t)}/>
+    </div>
+  </div>;
+  return <div className="space-y-4">
+    {s.events.length===0&&<div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-emerald-900 p-4 text-white">
+      <div><div className="font-display text-2xl font-bold">Ready for kick-off</div><div className="text-emerald-100">Start the clock, then tap events as they happen. Everything saves on this device.</div></div>
+      <div className="flex gap-2"><button onClick={loadDemo} className={`${btn} border-amber-400 bg-amber-400 text-slate-950`}><Ic n="Trophy"/>Load demo match</button><button onClick={newMatch} className={`${btn} border-white/40 text-white`}>Start new match</button></div>
+    </div>}
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-slate-200 bg-white px-4 py-2 dark:border-slate-800 dark:bg-slate-900">
+      <div className="min-w-0"><div className="font-semibold">Recording {s.sections.length===ALL_SEC.length?'all':s.sections.length+' of '+ALL_SEC.length} sections</div>
+        <div className="flex flex-wrap gap-1 pt-1">{SECTIONS.map(x=><span key={x.k} title={x.l} className={`grid h-7 w-7 place-items-center rounded-md ${has(s,x.k)?'bg-emerald-600 text-white':'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'}`}><Ic n={x.i} className="h-4 w-4"/></span>)}</div></div>
+      <button onClick={openSections} className={`${btn} ${TONE.neutral}`}><Ic n="Settings2"/>Choose sections</button>
+    </div>
+    {s.sections.length===0&&<div className="rounded-2xl border-2 border-dashed border-slate-300 p-6 text-center dark:border-slate-700"><div className="font-display text-2xl font-bold">No sections selected</div><p className="mb-3 text-slate-600 dark:text-slate-300">Pick at least one section to start recording.</p><button onClick={openSections} className={`${btn} ${TONE.good}`}><Ic n="Settings2"/>Choose sections</button></div>}
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card hide={!has(s,'score')} title="Scoreboard & 22m entries" icon="Trophy" right={<span className="text-sm font-semibold text-slate-500 dark:text-slate-400">H{s.half}: {H.pts('us')}–{H.pts('opp')}</span>} className="lg:col-span-2">
+        <div className="grid gap-4 sm:grid-cols-2">{scoreCol('us','us')}{scoreCol('opp','opp')}</div>
+        <div className="mt-4 grid gap-3 border-t-2 border-slate-100 pt-4 dark:border-slate-800 sm:grid-cols-2">
+          {[['us',eu,'Our 22m entry','into their 22'],['opp',eo,'Opp 22m entry','into our 22']].map(([t,e,l,sub])=><div key={t} className="flex items-center gap-3">
+            <Tap tone={t==='us'?'warn':'neutral'} className="flex-1" label={l} sub={sub} count={e.n} onClick={()=>log('e22','entry',t)}/>
+            <div className="w-24 text-center"><div className="text-xs font-semibold text-slate-500 dark:text-slate-400">Converted</div><Pill p={e.pct} good={t==='us'?60:101} ok={t==='us'?40:101}>{e.n?`${e.sc}/${e.n} · ${e.pct}%`:'–'}</Pill></div>
+          </div>)}
+          <p className="text-xs text-slate-500 dark:text-slate-400 sm:col-span-2">Scores logged after an entry are credited to it automatically (conversion included) until the next entry or score.</p>
+        </div>
+      </Card>
+
+      <Card hide={!has(s,'terr')} title="Territory & possession" icon="Crosshair" right={<span className={`rounded-lg px-2 py-1 text-xs font-bold ${running?'bg-emerald-600 text-white':'bg-amber-400 text-slate-950'}`}>{running?'Tracking live':'Clock paused'}</span>}>
+        <div className="mb-1 flex justify-between text-xs font-bold text-slate-500 dark:text-slate-400"><span>Our try line</span><span>Attacking →</span><span>Their try line</span></div>
+        <div className="grid grid-cols-[22fr_28fr_28fr_22fr] gap-1 rounded-xl bg-white p-1 pt-4 ring-2 ring-slate-300 dark:ring-slate-600">
+          {ZONES.map(z=>{const on=s.zone===z.k;return <button key={z.k} onClick={()=>setZone(z.k)} aria-pressed={on} aria-label={`${z.l}, ${z.r}${on?', ball is here':''}`}
+            className={`relative flex min-h-[108px] flex-col items-center justify-center rounded-lg px-0.5 text-center transition focus:outline-none focus-visible:ring-4 focus-visible:ring-sky-500 ${z.c} ${on?'z-10 scale-[1.04] shadow-xl ring-4 ring-slate-950':'opacity-50 saturate-50 hover:opacity-80'}`}>
+            {on&&<span className="absolute -top-3.5 left-1/2 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-slate-950 px-1.5 py-0.5 text-[11px] font-bold text-white"><span className="ball"/>Ball</span>}
+            <span className="font-display text-lg font-bold leading-none">{z.sh}</span>
+            <span className="mt-1 text-[11px] font-semibold leading-tight sm:text-xs">{z.r}</span>
+            <span className="tnum mt-1.5 font-display text-lg font-bold leading-none">{P(A.zonePct(z.k))}</span>
+          </button>})}
+        </div>
+        <div className="mt-1 grid grid-cols-[22fr_28fr_28fr_22fr] text-[11px] font-semibold text-slate-500 dark:text-slate-400"><span className="text-right">22</span><span className="text-right">Halfway</span><span className="text-right">22</span><span/></div>
+        {(()=>{const z=ZONES.find(x=>x.k===s.zone);return <div className="mt-2 flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 font-semibold dark:bg-slate-800"><span className={`h-5 w-5 shrink-0 rounded-full ring-2 ring-slate-950 dark:ring-white ${z.d}`}/><span>Ball in the <b>{z.l.toLowerCase()}</b> ({z.r}) · {s.poss==='us'?s.meta.us:s.meta.opp} ball</span></div>})()}
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {['us','opp'].map(t=><button key={t} onClick={()=>setPoss(t)} aria-pressed={s.poss===t} className={`${btn} text-lg ${s.poss===t?(t==='us'?TONE.us:TONE.opp)+' ring-4 ring-amber-400':TONE.neutral}`}><Ic n="Users"/>{t==='us'?s.meta.us:s.meta.opp} ball</button>)}
+        </div>
+        <div className="mt-3 space-y-1">
+          <Split label="Possession" us={P(A.possPct)} opp={P(A.possPct==null?null:100-A.possPct)} usV={A.possPct} oppV={A.possPct==null?null:100-A.possPct}/>
+          {ZONES.map(z=>{const p=A.possIn(z.k);return <Split key={z.k} label={`Poss in ${z.l.toLowerCase()}`} us={P(p)} opp={P(p==null?null:100-p)} usV={p} oppV={p==null?null:100-p}/>})}
+        </div>
+        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Tap the zone the ball is in and who has it; time accrues while the clock runs.</p>
+      </Card>
+
+      <Card hide={!has(s,'set')} title="Set piece · own ball" icon="Repeat">
+        {[['lo','Lineout'],['sc','Scrum']].map(([k,l])=>{const r=A.rate(k,'won','lost');return <div key={k} className="mb-3">
+          <div className="mb-1 flex items-center justify-between"><Sub>{l}</Sub><Pill p={r.p}/></div>
+          <div className="grid grid-cols-2 gap-2"><Tap tone="good" label={`${l} won`} count={r.w} onClick={()=>log(k,'won')}/><Tap tone="bad" label={`${l} lost`} count={r.l} onClick={()=>log(k,'lost')}/></div>
+        </div>})}
+      </Card>
+
+      <Card hide={!has(s,'disc')} title="Discipline · penalties conceded" icon="Flag" right={<span className="tnum font-display text-lg font-bold">{A.pens('us')} – {A.pens('opp')}</span>}>
+        <div className="grid grid-cols-2 gap-3">
+          {['us','opp'].map(t=><div key={t}><Sub>{t==='us'?s.meta.us:s.meta.opp}</Sub><div className="grid gap-2">
+            {Object.keys(PEN).map(k=><Tap key={k} tone={t==='us'?'bad':'opp'} label={PEN[k]} count={n('pen',k,t)} onClick={()=>log('pen',k,t)}/>)}
+          </div></div>)}
+        </div>
+      </Card>
+
+      <Card hide={!has(s,'brk')} title="Breakdown & contact" icon="Zap">
+        {[['ruck','Ruck speed','q','s','Quick ball','< 3s','Slow ball','> 3s'],['gl','Gainline / carries','won','lost','Gainline won','','Gainline lost',''],['to','Turnovers','won','lost','Turnover won','','Turnover conceded','']].map(([k,l,a,b,la,sa,lb,sb])=>{const r=A.rate(k,a,b);return <div key={k} className="mb-3">
+          <div className="mb-1 flex items-center justify-between"><Sub>{l}</Sub>{k!=='to'?<Pill p={r.p} good={k==='ruck'?65:55} ok={k==='ruck'?50:45}/>:<span className="tnum font-display text-lg font-bold">{r.w} – {r.l}</span>}</div>
+          <div className="grid grid-cols-2 gap-2"><Tap tone="good" label={la} sub={sa||null} count={r.w} onClick={()=>log(k,a)}/><Tap tone="bad" label={lb} sub={sb||null} count={r.l} onClick={()=>log(k,b)}/></div>
+        </div>})}
+      </Card>
+
+      <Card hide={!has(s,'def')} title="Defence & line breaks" icon="Shield">
+        <div className="mb-1 flex items-center justify-between"><Sub>Missed tackles by channel</Sub><span className="tnum font-display text-lg font-bold text-red-600 dark:text-red-400">{A.mtTot} missed</span></div>
+        <div className="mb-3 grid grid-cols-3 gap-2">{Object.keys(MT).map(k=><Tap key={k} tone="bad" label={MT[k]} count={n('mt',k)} onClick={()=>log('mt',k)}/>)}</div>
+        <Sub>Line breaks</Sub>
+        <div className="grid grid-cols-2 gap-2"><Tap tone="good" label="Line break made" count={n('lb','made')} onClick={()=>log('lb','made')}/><Tap tone="bad" label="Line break conceded" count={n('lb','conc')} onClick={()=>log('lb','conc')}/></div>
+      </Card>
+
+      <Card hide={!has(s,'kick')} title="22m exits & kicking" icon="Footprints">
+        {[['ex','22m exits','clean','fail','Clean exit','Failed exit'],['ct','Contestables','reg','lost','Regained','Lost']].map(([k,l,a,b,la,lb])=>{const r=A.rate(k,a,b);return <div key={k} className="mb-3">
+          <div className="mb-1 flex items-center justify-between"><Sub>{l}</Sub><Pill p={r.p} good={k==='ex'?80:50} ok={k==='ex'?60:35}/></div>
+          <div className="grid grid-cols-2 gap-2"><Tap tone="good" label={la} count={r.w} onClick={()=>log(k,a)}/><Tap tone="bad" label={lb} count={r.l} onClick={()=>log(k,b)}/></div>
+        </div>})}
+      </Card>
+
+      <Card title="Recent events" icon="ListChecks" right={<span className="text-sm text-slate-500 dark:text-slate-400">{s.events.length} logged</span>}>
+        {recent.length===0?<p className="text-slate-500 dark:text-slate-400">Nothing logged yet.</p>:
+        <ul className="divide-y-2 divide-slate-100 dark:divide-slate-800">{recent.map(e=><li key={e.id} className="flex items-center gap-3 py-1.5">
+          <span className="tnum w-14 font-display text-lg font-bold text-slate-500 dark:text-slate-400">{mmss(e.t)}</span>
+          <span className={`rounded px-1.5 text-xs font-bold ${e.team==='us'?'bg-emerald-100 text-emerald-900 dark:bg-emerald-900 dark:text-emerald-100':'bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-100'}`}>H{e.half}</span>
+          <span className="flex-1 font-semibold">{LABEL[e.k][e.v]}{(e.k==='score'||e.k==='pen'||e.k==='e22')&&<span className="font-normal text-slate-500 dark:text-slate-400"> · {e.team==='us'?s.meta.us:s.meta.opp}</span>}</span>
+          <button onClick={()=>removeEvent(e.id)} className="grid h-11 w-11 place-items-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950" aria-label={`Remove ${LABEL[e.k][e.v]}`}><Ic n="Trash2"/></button>
+        </li>)}</ul>}
+      </Card>
+    </div>
+  </div>;
+}
+
+/* ---------- View 2: Halftime ---------- */
+function Empty({loadDemo,what}){return <div className="rounded-2xl border-2 border-dashed border-slate-300 bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-900">
+  <div className="font-display text-2xl font-bold">No match data yet</div><p className="mb-4 text-slate-600 dark:text-slate-300">Log events on the Live tracker, or load the demo to see the {what}.</p>
+  <button onClick={loadDemo} className={`${btn} ${TONE.good}`}><Ic n="Trophy"/>Load demo match</button></div>}
+
+function Halftime({s,upd,loadDemo}){
+  const [f,setF]=useState('all');
+  const st=useMemo(()=>calc(s,f),[s,f]);
+  const al=alerts(st,k=>has(s,k)); const top=al.slice(0,3), rest=al.slice(3);
+  const m=s.meta; const eu=st.ent('us'),eo=st.ent('opp');
+  const fs=()=>{try{const d=document.documentElement;document.fullscreenElement?document.exitFullscreen():d.requestFullscreen&&d.requestFullscreen().catch(()=>{})}catch(e){}};
+  const TT={bad:['bg-red-600 text-white','TriangleAlert'],warn:['bg-amber-400 text-slate-950','AlertTriangle'],good:['bg-emerald-600 text-white','CircleCheck']};
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="font-display text-3xl font-extrabold sm:text-4xl">Halftime snapshot</h1>
+      <div className="flex items-center gap-2"><Seg value={f} onChange={setF} options={[{v:1,l:'1st'},{v:2,l:'2nd'},{v:'all',l:'Match'}]}/>
+        <button onClick={fs} className={`${btn} ${TONE.neutral} px-3`} aria-label="Full screen"><Ic n="Maximize2"/></button></div>
+    </div>
+    {st.count===0&&st.tot===0?<Empty loadDemo={loadDemo} what="halftime snapshot"/>:<>
+    <div className="rounded-2xl bg-slate-950 p-5 text-white">
+      <div className="flex items-center justify-center gap-4 sm:gap-8">
+        <div className="flex-1 text-right"><div className="font-display text-xl font-bold text-emerald-300 sm:text-2xl">{m.us}</div><div className="text-sm text-slate-300">{scoreLine(st,'us')}</div></div>
+        <div className="tnum font-display text-6xl font-extrabold leading-none sm:text-7xl"><span className="text-emerald-400">{st.pts('us')}</span><span className="mx-2 text-slate-600">–</span>{st.pts('opp')}</div>
+        <div className="flex-1"><div className="font-display text-xl font-bold sm:text-2xl">{m.opp}</div><div className="text-sm text-slate-300">{scoreLine(st,'opp')}</div></div>
+      </div>
+    </div>
+
+    <section>
+      <h2 className="mb-2 font-display text-2xl font-bold">Top 3 takeaways</h2>
+      {top.length===0?<p className="text-slate-600 dark:text-slate-300">No red flags yet — keep logging.</p>:
+      <div className="grid gap-3 md:grid-cols-3">{top.map((a,i)=><div key={i} className={`rounded-2xl p-4 shadow ${TT[a.tone][0]}`}>
+        <div className="mb-1 flex items-center gap-2 font-display text-lg font-bold opacity-90"><Ic n={TT[a.tone][1]} className="h-6 w-6"/>{i+1}</div>
+        <div className="font-display text-2xl font-bold leading-tight sm:text-[26px]">{a.title}</div>
+        <div className="mt-1 font-medium opacity-90">{a.detail}</div>
+      </div>)}</div>}
+      {rest.length>0&&<details className="mt-2"><summary className="min-h-[44px] cursor-pointer py-2 font-semibold text-slate-600 dark:text-slate-300">{rest.length} more signals</summary>
+        <ul className="space-y-1">{rest.map((a,i)=><li key={i} className="flex items-start gap-2"><span className={`mt-1.5 h-3 w-3 shrink-0 rounded-full ${a.tone==='good'?'bg-emerald-600':a.tone==='warn'?'bg-amber-400':'bg-red-600'}`}/><span><b>{a.title}</b> — {a.detail}</span></li>)}</ul></details>}
+    </section>
+
+    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <Card hide={!has(s,'terr')} title="Territory by zone" icon="Crosshair">
+        <div className="flex h-14 overflow-hidden rounded-xl border-4 border-white text-sm font-bold text-white shadow dark:border-slate-200">
+          {ZONES.map(z=>{const p=st.zonePct(z.k)||0;return <div key={z.k} className={`flex items-center justify-center ${z.c}`} style={{width:(st.tot?p:25)+'%'}}>{st.tot&&p>=7?p+'%':''}</div>})}
+        </div>
+        <div className="mb-2 mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs font-semibold text-slate-600 dark:text-slate-300 sm:grid-cols-4">{ZONES.map(z=><span key={z.k} className="flex items-center gap-1.5"><span className={`h-3 w-3 shrink-0 rounded-sm ${z.d}`}/>{z.sh} {P(st.zonePct(z.k))}</span>)}</div>
+        <div className="mb-1 text-sm font-semibold">Opposition half: {P(st.oppHalf)}</div>
+        <Split label="Possession" us={P(st.possPct)} opp={P(st.possPct==null?null:100-st.possPct)} usV={st.possPct} oppV={st.possPct==null?null:100-st.possPct}/>
+        {ZONES.map(z=>{const p=st.possIn(z.k);return <Split key={z.k} label={z.l} us={P(p)} opp={P(p==null?null:100-p)} usV={p} oppV={p==null?null:100-p}/>})}
+      </Card>
+      <Card hide={!has(s,'disc')} title="Penalties conceded" icon="Flag" right={<span className="tnum font-display text-xl font-bold">{st.pens('us')} – {st.pens('opp')}</span>}>
+        <div className="mb-1 flex justify-between text-xs font-bold text-slate-500 dark:text-slate-400"><span>{m.us}</span><span>{m.opp}</span></div>
+        {Object.keys(PEN).map(k=><Split key={k} label={PEN[k]} us={st.n('pen',k)} opp={st.n('pen',k,'opp')} usCls="bg-red-600"/>)}
+      </Card>
+      <Card hide={!has(s,'set')} title="Set piece · own ball" icon="Repeat">
+        <Rate label="Lineout" r={st.rate('lo','won','lost')}/><Rate label="Scrum" r={st.rate('sc','won','lost')}/>
+      </Card>
+      <Card hide={!has(s,'brk')} title="Breakdown" icon="Zap">
+        <Rate label="Ruck speed" r={st.rate('ruck','q','s')} good={65} ok={50} wl={['quick','slow']}/>
+        <Rate label="Gainline" r={st.rate('gl','won','lost')} good={55} ok={45}/>
+        <Split label="Turnovers won" us={st.n('to','won')} opp={st.n('to','lost')}/>
+        <div className="-mt-1 flex justify-between text-xs font-semibold text-slate-500 dark:text-slate-400"><span>by us</span><span>by them</span></div>
+      </Card>
+      <Card hide={!has(s,'score')} title="22m entry efficiency" icon="Target">
+        {[['us',eu,m.us],['opp',eo,m.opp]].map(([t,e,nm])=><div key={t} className="mb-3">
+          <div className="flex items-baseline justify-between"><span className="font-semibold">{nm}</span><span className="tnum font-display text-2xl font-bold">{e.n?`${e.sc}/${e.n}`:'–'} <span className="text-base text-slate-500 dark:text-slate-400">{e.n?`· ${e.pct}% · ${e.ppe.toFixed(1)} pts/entry`:''}</span></span></div>
+          <div className="mt-1 flex flex-wrap gap-1.5">{e.list.map((x,i)=><span key={i} title={`${x.pts} pts`} className={`grid h-9 min-w-[36px] place-items-center rounded-lg px-1 text-sm font-bold ${x.scored?(t==='us'?'bg-emerald-600 text-white':'bg-red-600 text-white'):'border-2 border-slate-300 text-slate-400 dark:border-slate-600'}`}>{x.pts||'0'}</span>)}{!e.list.length&&<span className="text-sm text-slate-500">No entries</span>}</div>
+        </div>)}
+      </Card>
+      <Card hide={!has(s,'def')&&!has(s,'kick')} title={has(s,'def')&&has(s,'kick')?'Defence & kicking':has(s,'def')?'Defence':'Exits & kicking'} icon="Shield">
+        {has(s,'def')&&<><div className="mb-2 grid grid-cols-3 gap-2 text-center">{Object.keys(MT).map(k=>{const x=st.n('mt',k);return <div key={k} className={`rounded-xl p-2 ${x>=3?'bg-red-600 text-white':'bg-slate-100 dark:bg-slate-800'}`}><div className="tnum font-display text-3xl font-bold">{x}</div><div className="text-xs font-semibold">{MT[k]}</div></div>})}</div>
+        <Split label="Line breaks" us={st.n('lb','made')} opp={st.n('lb','conc')}/></>}
+        {has(s,'kick')&&<><Rate label="22m exits" r={st.rate('ex','clean','fail')} wl={['clean','failed']}/>
+        <Rate label="Contestables" r={st.rate('ct','reg','lost')} good={50} ok={35} wl={['regained','lost']}/></>}
+      </Card>
+    </div>
+    </>}
+
+    <section className="rounded-2xl border-4 border-amber-400 bg-white p-4 dark:bg-slate-900">
+      <h2 className="mb-3 flex items-center gap-2 font-display text-2xl font-bold"><Ic n="Megaphone" className="h-6 w-6 text-amber-500"/>Halftime focus</h2>
+      <div className="grid gap-4 md:grid-cols-2">
+        <div><div className="mb-2 font-semibold text-emerald-700 dark:text-emerald-400">3 key adjustments ({m.us})</div>
+          {s.ht.adj.map((v,i)=><label key={i} className="mb-2 flex items-start gap-2"><span className="mt-2 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-700 font-display text-lg font-bold text-white">{i+1}</span>
+            <textarea rows={2} value={v} placeholder={['e.g. Stay onside at the ruck','e.g. Front-ball lineouts only','e.g. Inside shoulder in 10/12'][i]} className={inputCls+' text-lg font-semibold'} onChange={e=>upd(x=>{x.ht.adj[i]=e.target.value;return x})}/></label>)}
+        </div>
+        <div><div className="mb-2 font-semibold text-amber-700 dark:text-amber-300">2 opposition weaknesses to exploit</div>
+          {s.ht.weak.map((v,i)=><label key={i} className="mb-2 flex items-start gap-2"><span className="mt-2 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-amber-400 font-display text-lg font-bold text-slate-950">{i+1}</span>
+            <textarea rows={2} value={v} placeholder={['e.g. Space behind their rush','e.g. Slow 15 — kick to the corners'][i]} className={inputCls+' text-lg font-semibold'} onChange={e=>upd(x=>{x.ht.weak[i]=e.target.value;return x})}/></label>)}
+        </div>
+      </div>
+    </section>
+  </div>;
+}
+
+/* ---------- View 3: Report ---------- */
+function Report({s,upd,loadDemo,flash}){
+  const H1=useMemo(()=>calc(s,1),[s]),H2=useMemo(()=>calc(s,2),[s]),A=useMemo(()=>calc(s,'all'),[s]);
+  const text=useMemo(()=>summary(s),[s]); const ta=useRef(); const [shown,setShown]=useState(false);
+  const copy=async()=>{setShown(true);try{await navigator.clipboard.writeText(text);flash('Team summary copied — paste into WhatsApp, Messenger or email')}catch(e){setTimeout(()=>ta.current&&ta.current.select(),50);flash('Copy blocked — summary selected below, copy it manually',false,'warn')}};
+  const trend=r=>{const a=r.val(H1),b=r.val(H2);if(a==null||b==null||a===b)return <Ic n="Minus" className="mx-auto h-5 w-5 text-slate-400"/>;const better=(b>a)===!!r.up;return <span className={`inline-flex ${better?'text-emerald-600 dark:text-emerald-400':'text-red-600 dark:text-red-400'}`} aria-label={better?'better':'worse'}><Ic n={b>a?'ArrowUp':'ArrowDown'} className="h-5 w-5"/></span>};
+  const toggle=(g,t)=>upd(x=>{const a=x.opp.tags[g];x.opp.tags[g]=a.includes(t)?a.filter(y=>y!==t):[...a,t];return x});
+  let grp='';
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><h1 className="font-display text-3xl font-extrabold sm:text-4xl">Post-match report</h1>
+        <p className="font-semibold text-slate-600 dark:text-slate-300">{s.meta.us} {A.pts('us')} – {A.pts('opp')} {s.meta.opp} · HT {H1.pts('us')}–{H1.pts('opp')}{s.meta.venue?` · ${s.meta.venue}`:''}{s.meta.date?` · ${fmtDate(s.meta.date)}`:''}</p></div>
+      <button onClick={copy} className={`${btn} ${TONE.good} text-lg`}><Ic n="ClipboardCopy"/>Copy team summary</button>
+    </div>
+    {s.events.length===0?<Empty loadDemo={loadDemo} what="half-by-half report"/>:
+    <Card title="1st half v 2nd half" icon="Gauge" right={<span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Arrow: 2nd half better / worse</span>}>
+      <div className="scroll -mx-2 px-2 sm:-mx-4 sm:px-4">
+        <table className="w-full border-collapse text-left text-[13px] leading-snug sm:text-base">
+          <thead><tr className="border-b-2 border-slate-300 text-sm text-slate-600 dark:border-slate-600 dark:text-slate-300"><th className="py-2 pr-2">Stat</th><th className="px-2 text-right">1st</th><th className="px-2 text-right">2nd</th><th className="px-1 text-center">Δ</th><th className="pl-2 text-right">Match</th></tr></thead>
+          <tbody>{ROWS.filter(r=>has(s,r.sec)).map((r,i)=>{const head=r.g&&r.g!==grp;if(r.g)grp=r.g;return <React.Fragment key={i}>
+            {head&&<tr><td colSpan={5} className="pb-1 pt-4 font-display text-lg font-bold text-emerald-700 dark:text-emerald-400">{r.g}</td></tr>}
+            <tr className="border-b border-slate-100 dark:border-slate-800"><td className="py-2 pr-2 font-semibold">{r.l}</td><td className="tnum px-2 text-right">{r.get(H1)}</td><td className="tnum px-2 text-right">{r.get(H2)}</td><td className="px-1 text-center">{trend(r)}</td><td className="tnum pl-2 text-right font-bold">{r.get(A)}</td></tr>
+          </React.Fragment>})}</tbody>
+        </table>
+      </div>
+    </Card>}
+
+    <Card title={`Opposition tendencies · ${s.meta.opp}`} icon="Swords">
+      <div className="grid gap-5 lg:grid-cols-3">
+        {Object.entries(OPP_TAGS).map(([g,o])=><div key={g}>
+          <Sub>{o.l}</Sub>
+          <div className="mb-2 flex flex-wrap gap-2">{o.tags.map(t=>{const on=s.opp.tags[g].includes(t);return <button key={t} onClick={()=>toggle(g,t)} aria-pressed={on} className={`min-h-[44px] rounded-full border-2 px-3 text-sm font-semibold transition active:scale-95 focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-400 ${on?'border-amber-500 bg-amber-400 text-slate-950':'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100'}`}>{on&&'✓ '}{t}</button>})}</div>
+          <textarea rows={2} value={s.opp.notes[g]} placeholder="Notes for video review…" className={inputCls} onChange={e=>upd(x=>{x.opp.notes[g]=e.target.value;return x})}/>
+        </div>)}
+      </div>
+      <label className="mt-4 block"><Sub>General notes / clips to review</Sub>
+        <textarea rows={3} value={s.opp.notes.general} placeholder="e.g. Review minutes 15–18: two line breaks off the same 12 shoot" className={inputCls} onChange={e=>upd(x=>{x.opp.notes.general=e.target.value;return x})}/></label>
+    </Card>
+
+    <Card title="Shareable match summary" icon="FileText" right={<button onClick={copy} className={`${btn} ${TONE.good} min-h-[44px] text-sm`}><Ic n="Copy" className="h-4 w-4"/>Copy</button>}>
+      <p className="mb-2 text-sm text-slate-600 dark:text-slate-300">Plain text with stats, half-by-half splits, halftime notes and opposition tendencies — ready for WhatsApp, Messenger or email.</p>
+      {shown?<textarea ref={ta} readOnly value={text} className={inputCls+' h-80 font-mono text-sm'} onFocus={e=>e.target.select()}/>:
+      <button onClick={()=>setShown(true)} className={`${btn} ${TONE.neutral} w-full`}>Preview summary text</button>}
+    </Card>
+  </div>;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
