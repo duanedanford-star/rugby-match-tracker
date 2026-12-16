@@ -17,6 +17,8 @@ Open the GitHub Pages link for this repository once on your phone, then:
 
 It then opens full screen from its icon and works with no signal at the ground.
 
+When you open the link, the app offers this itself: an **Install app** button on Android, or a short Share → Add to Home Screen guide on iPhone. It is also in ☰ → **Add app to home screen**.
+
 ## Your data
 
 Matches are saved on the device you use, in that browser. Nothing is sent anywhere. Back up after each match with ☰ → **Export JSON** (copy the text or save a `.json` file), and use **Import JSON** to restore it or move it to another device.
